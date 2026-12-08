@@ -37,3 +37,5 @@ python3 -m http.server 8765
 - `aram-tx/kit.js` (mới)
 - `aram-tx/loading.jpg`, `aram-tx/logo.png`, `aram-tx/icon-512.png`, `aram-tx/icon-192.png`, `aram-tx/icon-120.png` (mới)
 Không đẩy symlink `el/f9/g7/i0/mr/qv/ur/x0`, không đẩy `unpacked/`, không đẩy README này trừ khi muốn.
+
+v20 deploy retry
