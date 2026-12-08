@@ -44,7 +44,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // fails), slot-based generic defaults below keep casts working.
 let SPELL_DATA = null;
 try {
-  fetch(new URL("./spell-data.json?v=14", import.meta.url))
+  fetch(new URL("./spell-data.json?v=15", import.meta.url))
     .then(r => (r.ok ? r.json() : null))
     .then(j => { if (j && j.champs) SPELL_DATA = j.champs; })
     .catch(() => {});
@@ -201,7 +201,7 @@ function makeWeapon(kind, pal) {
 }
 
 
-// ---- Champion / local user-supplied .glb models (v13) ----
+// ---- Champion / local user-supplied .glb models (v15) ----
 // Generic champions first honour a browser-local IndexedDB override, then
 // try the user-uploaded champions/<slug>/export.glb in this repo. Any load
 // failure keeps the procedural rig/art fallback. No GLB is fetched by the
@@ -209,13 +209,64 @@ function makeWeapon(kind, pal) {
 const TX_KITS = new Set();
 const MODEL_TARGET_HEIGHT = 88;
 let gltfLoaderPromise = null;
+const GLTF_LOADER_CDNS = [
+  "https://esm.sh/three@0.160.0/examples/jsm/loaders/GLTFLoader.js",
+  "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js/+esm",
+  "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js?module",
+];
+function glbStatus(text) {
+  try {
+    if (typeof document === "undefined") return;
+    let el = document.getElementById("tx-glb-status");
+    if (!el) {
+      el = document.createElement("div");
+      el.id = "tx-glb-status";
+      el.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99999;max-width:70vw;padding:4px 8px;background:rgba(0,0,0,.55);color:#ffe9a8;font:11px/1.4 monospace;border-radius:4px;pointer-events:none;white-space:pre-wrap;word-break:break-all";
+      (document.body || document.documentElement).appendChild(el);
+    }
+    el.textContent = text;
+  } catch (_) {}
+}
+function shortErr(e) {
+  return String(e?.message || e || "unknown").replace(/\s+/g, " ").slice(0, 120);
+}
 function loadGLTFLoader() {
   if (!gltfLoaderPromise) {
-    gltfLoaderPromise = import("https://esm.sh/three@0.160.0/examples/jsm/loaders/GLTFLoader.js")
-      .then(m => new m.GLTFLoader())
-      .catch(e => { gltfLoaderPromise = null; throw e; });
+    gltfLoaderPromise = (async () => {
+      let lastErr = null;
+      for (const url of GLTF_LOADER_CDNS) {
+        try {
+          const m = await import(url);
+          const Ctor = m.GLTFLoader || m.default?.GLTFLoader || m.default;
+          if (typeof Ctor !== "function") throw new Error("GLTFLoader export missing");
+          return new Ctor();
+        } catch (e) {
+          lastErr = e;
+          try { console.warn("ARAMTX GLTFLoader CDN failed", url, shortErr(e)); } catch (_) {}
+        }
+      }
+      throw lastErr || new Error("GLTFLoader CDN unavailable");
+    })().catch(e => { gltfLoaderPromise = null; throw e; });
   }
   return gltfLoaderPromise;
+}
+async function fetchArrayBufferTimeout(url, ms = 45000) {
+  const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+  try {
+    const r = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const buf = await r.arrayBuffer();
+    if (!buf || buf.byteLength < 12) throw new Error("empty GLB");
+    const magic = new TextDecoder().decode(new Uint8Array(buf, 0, 4));
+    if (magic !== "glTF") throw new Error("not GLB (" + magic + ")");
+    return buf;
+  } catch (e) {
+    if (e?.name === "AbortError") throw new Error("timeout " + Math.round(ms / 1000) + "s");
+    throw e;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 export function championSlugVariants(id) {
   const raw = String(id || "");
@@ -320,25 +371,34 @@ async function applyLocalModel(kit) {
 }
 async function applyChampionModel(kit) {
   const gen = (kit.modelGen = (kit.modelGen || 0) + 1);
+  glbStatus("loading " + kit.id);
+  let lastErr = null;
   try {
-    if (await applyLocalModel(kit)) return true;
+    if (await applyLocalModel(kit)) { glbStatus("loaded " + kit.id); return true; }
     const loader = await loadGLTFLoader();
     for (const url of championModelUrls(kit.id)) {
       if (kit.modelGen !== gen) return false;
       try {
-        const gltf = await loader.loadAsync(url);
+        const buf = await fetchArrayBufferTimeout(url, 45000);
+        if (kit.modelGen !== gen) return false;
+        const baseUrl = url.slice(0, url.lastIndexOf("/") + 1);
+        const gltf = await loader.parseAsync(buf, baseUrl);
         if (kit.modelGen !== gen) return false;
         const ok = attachModel(kit, gltf, "champions");
         try { console.log("ARAMTX GLB loaded", kit.id, url); } catch (_) {}
+        glbStatus("loaded " + kit.id);
         return ok;
       } catch (e) {
-        try { console.warn("ARAMTX GLB failed", kit.id, url, e?.message || e); } catch (_) {}
+        lastErr = e;
+        try { console.warn("ARAMTX GLB failed", kit.id, url, shortErr(e)); } catch (_) {}
         /* try next slug variant, then procedural fallback */
       }
     }
   } catch (e) {
-    try { console.warn("ARAM TX champion GLB fallback:", e?.message || e); } catch (_) {}
+    lastErr = e;
+    try { console.warn("ARAM TX champion GLB fallback:", shortErr(e)); } catch (_) {}
   }
+  glbStatus("failed " + kit.id + " " + shortErr(lastErr));
   return false;
 }
 function removeLocalModel(kit) {
