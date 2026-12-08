@@ -1,4 +1,4 @@
-// ARAM TX generic champion kit v17.
+// ARAM TX generic champion kit v18.
 // The original bundle only ships 3D kits for Yasuo/Yone/Zed. The other 169
 // champions use: real Data Dragon stats/spells/icons/art, factual spell
 // parameters precomputed in spell-data.json (CommunityDragon bin data +
@@ -44,7 +44,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // fails), slot-based generic defaults below keep casts working.
 let SPELL_DATA = null;
 try {
-  fetch(new URL("./spell-data.json?v=17", import.meta.url))
+  fetch(new URL("./spell-data.json?v=18", import.meta.url))
     .then(r => (r.ok ? r.json() : null))
     .then(j => { if (j && j.champs) SPELL_DATA = j.champs; })
     .catch(() => {});
@@ -201,7 +201,7 @@ function makeWeapon(kind, pal) {
 }
 
 
-// ---- Champion / local user-supplied .glb models (v17) ----
+// ---- Champion / local user-supplied .glb models (v18) ----
 // Generic champions first honour a browser-local IndexedDB override, then
 // try the user-uploaded champions/<slug>/export.glb in this repo. Any load
 // failure keeps the procedural rig/art fallback. No GLB is fetched by the
@@ -214,7 +214,7 @@ const GLTF_LOADER_CDNS = [
   "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js/+esm",
   "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js?module",
 ];
-let glbStatusText = "GLB kit v17 ready";
+let glbStatusText = "GLB kit v18 ready";
 function ensureGlbStatus() {
   try {
     if (typeof document === "undefined") return null;
@@ -314,41 +314,160 @@ export function championModelUrls(id) {
   return championSlugVariants(id).map(slug =>
     new URL(`champions/${encodeURIComponent(slug)}/export.glb`, base).href);
 }
-// Hide a very flat, wide mesh sitting at the model bottom (the stretched
-// portrait/ground disc seen in some exports), provided other meshes remain.
+// Hide flat portrait/disc/base geometry before measuring the character.
+// Some exports put a huge portrait disc (flat in Y, or a vertical portrait
+// plane flat in Z/X) around a comparatively tiny detailed character. If
+// that disc is included in the bounding box, normalizing to a fixed height
+// leaves the character only a few pixels tall. THREE.Box3.setFromObject()
+// also includes invisible children, so the box below is built only from
+// visible meshes / visible material groups.
+const DISC_NAME_RE = /(portrait|disc|disk|base|ground|shadow|plane|icon)/i;
+function boxSize(box) {
+  const size = new THREE.Vector3();
+  if (box && !box.isEmpty()) box.getSize(size);
+  return size;
+}
+function isDiscSize(size, wholeMax) {
+  const dims = [size.x, size.y, size.z].sort((a, b) => a - b);
+  const [minDim, midDim, maxDim] = dims;
+  if (!(maxDim > 0) || !(wholeMax > 0)) return false;
+  // Flat in any axis and wide. Requiring the middle dimension to be wide
+  // too keeps rods/staves (one long, two tiny dimensions) visible.
+  return minDim <= maxDim * 0.03 && maxDim >= wholeMax * 0.45 && midDim >= wholeMax * 0.45;
+}
+function geometryGroupWorldBox(mesh, group) {
+  const geo = mesh.geometry;
+  const pos = geo?.attributes?.position;
+  if (!pos) return null;
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  const index = geo.index;
+  const start = group ? group.start : 0;
+  const count = group ? group.count : (index ? index.count : pos.count);
+  for (let i = start; i < start + count; i++) {
+    const vi = index ? index.getX(i) : i;
+    v.fromBufferAttribute(pos, vi).applyMatrix4(mesh.matrixWorld);
+    box.expandByPoint(v);
+  }
+  return box.isEmpty() ? null : box;
+}
+function meshWorldBox(mesh) {
+  try {
+    // If some material groups were hidden, measure only visible groups;
+    // a whole-geometry box would re-include the hidden disc.
+    const geo = mesh.geometry;
+    if (Array.isArray(mesh.material) && geo?.groups?.length > 1 &&
+        mesh.material.some(m => m && m.visible === false)) {
+      const box = new THREE.Box3();
+      for (const group of geo.groups) {
+        const mat = mesh.material[group.materialIndex];
+        if (mat && mat.visible === false) continue;
+        const gb = geometryGroupWorldBox(mesh, group);
+        if (gb) box.union(gb);
+      }
+      return box.isEmpty() ? null : box;
+    }
+    if (mesh.isSkinnedMesh && typeof mesh.computeBoundingBox === "function") {
+      mesh.computeBoundingBox();
+      if (mesh.boundingBox && !mesh.boundingBox.isEmpty())
+        return mesh.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+    }
+    if (geo) {
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      if (geo.boundingBox && !geo.boundingBox.isEmpty())
+        return geo.boundingBox.clone().applyMatrix4(mesh.matrixWorld);
+    }
+  } catch (_) {}
+  return null;
+}
+function visibleModelBox(model) {
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  model.traverse(o => {
+    if (!o.isMesh) return;
+    // Skip meshes hidden directly or via a hidden ancestor.
+    for (let p = o; p && p !== model.parent; p = p.parent) {
+      if (p.visible === false) return;
+      if (p === model) break;
+    }
+    const mb = meshWorldBox(o);
+    if (mb) box.union(mb);
+  });
+  return box;
+}
+function hideDiscGroups(mesh, wholeMax) {
+  // Disc merged into the character mesh as a material group: hide that
+  // group's material (cloned first so shared materials are untouched).
+  let hidden = 0;
+  try {
+    const geo = mesh.geometry;
+    if (!Array.isArray(mesh.material) || !(geo?.groups?.length > 1)) return 0;
+    const visibleGroups = geo.groups.filter(g => {
+      const m = mesh.material[g.materialIndex];
+      return !m || m.visible !== false;
+    });
+    for (const group of geo.groups) {
+      if (visibleGroups.length - hidden <= 1) break;
+      const mat = mesh.material[group.materialIndex];
+      if (mat && mat.visible === false) continue;
+      const gb = geometryGroupWorldBox(mesh, group);
+      if (!gb) continue;
+      const nameHit = DISC_NAME_RE.test(mat?.name || "");
+      if (nameHit || isDiscSize(boxSize(gb), wholeMax)) {
+        mesh.material = mesh.material.map(m => (m && m.clone ? m.clone() : m));
+        if (mesh.material[group.materialIndex]) mesh.material[group.materialIndex].visible = false;
+        hidden++;
+      }
+    }
+  } catch (_) {}
+  return hidden;
+}
 function hideGroundDisc(model) {
+  const result = { hidden: 0, hiddenGroups: 0 };
   try {
     model.updateMatrixWorld(true);
-    const whole = new THREE.Box3().setFromObject(model);
-    const wholeSize = new THREE.Vector3(); whole.getSize(wholeSize);
-    if (!(wholeSize.y > 0)) return 0;
+    const whole = visibleModelBox(model);
+    if (whole.isEmpty()) return result;
+    const wholeSize = boxSize(whole);
+    const wholeMax = Math.max(wholeSize.x, wholeSize.y, wholeSize.z);
+    if (!(wholeMax > 0)) return result;
     const meshes = [];
-    model.traverse(o => { if (o.isMesh) meshes.push(o); });
-    let hidden = 0;
+    model.traverse(o => { if (o.isMesh && o.visible !== false) meshes.push(o); });
     for (const mesh of meshes) {
-      if (meshes.length - hidden <= 1) break;
-      const box = new THREE.Box3().setFromObject(mesh);
-      const size = new THREE.Vector3(); box.getSize(size);
-      const flat = size.y <= Math.max(wholeSize.y * 0.025, 0.001);
-      const wide = Math.max(size.x, size.z) >= Math.max(wholeSize.x, wholeSize.z) * 0.55;
-      const atBottom = box.min.y <= whole.min.y + wholeSize.y * 0.08;
-      const discName = /(ground|disc|disk|portrait|base[_ -]?plate|shadow[_ -]?plane)/i.test(mesh.name || "");
-      if (atBottom && wide && (flat || discName)) { mesh.visible = false; hidden++; }
+      if (meshes.length - result.hidden <= 1) {
+        // Never hide the last mesh whole, but a disc merged into it as a
+        // material group can still be hidden group-by-group.
+        result.hiddenGroups += hideDiscGroups(mesh, wholeMax);
+        continue;
+      }
+      const box = meshWorldBox(mesh);
+      if (!box) continue;
+      // A disc-named material in a multi-material mesh is handled per
+      // group below, not by hiding the whole character mesh.
+      const nameHit = DISC_NAME_RE.test(mesh.name || "") ||
+        (!Array.isArray(mesh.material) && DISC_NAME_RE.test(mesh.material?.name || ""));
+      if (nameHit || isDiscSize(boxSize(box), wholeMax)) {
+        mesh.visible = false;
+        result.hidden++;
+        continue;
+      }
+      result.hiddenGroups += hideDiscGroups(mesh, wholeMax);
     }
-    return hidden;
-  } catch (e) { return 0; }
+  } catch (_) {}
+  return result;
 }
 function normalizeModel(model) {
-  hideGroundDisc(model);
-  model.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(model);
-  const size = new THREE.Vector3(); box.getSize(size);
-  const center = new THREE.Vector3(); box.getCenter(center);
+  const disc = hideGroundDisc(model);
+  // Recompute from visible geometry only, after hiding the disc.
+  const box = visibleModelBox(model);
+  const size = boxSize(box);
+  const center = new THREE.Vector3();
+  if (!box.isEmpty()) box.getCenter(center);
   const scale = size.y > 0 ? MODEL_TARGET_HEIGHT / size.y : 1;
   model.scale.setScalar(scale);
   // Center XZ on the actor origin and put feet exactly at y=0.
   model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-  return { scale, height: size.y * scale };
+  return { scale, height: size.y * scale, hidden: disc.hidden, hiddenGroups: disc.hiddenGroups };
 }
 function attachModel(kit, gltf, source) {
   if (kit.localModel) {
@@ -357,7 +476,10 @@ function attachModel(kit, gltf, source) {
     kit.localModel = null; kit.mixer = null; kit.clips = null; kit.curClip = null;
   }
   const model = gltf.scene;
-  normalizeModel(model);
+  const norm = normalizeModel(model);
+  kit.glbHidden = norm.hidden;
+  kit.glbHiddenGroups = norm.hiddenGroups;
+  glbStatus("GLB disc hidden " + kit.id + " meshes=" + norm.hidden + " groups=" + norm.hiddenGroups);
   const holder = new THREE.Group();
   holder.name = "tx-model-" + source;
   holder.add(model);
@@ -407,7 +529,7 @@ async function applyChampionModel(kit) {
   glbStatus("GLB loading " + kit.id + " slugs=" + championSlugVariants(kit.id).join(","));
   let lastErr = null;
   try {
-    if (await applyLocalModel(kit)) { glbStatus("GLB loaded " + kit.id + " (local)"); return true; }
+    if (await applyLocalModel(kit)) { glbStatus("GLB loaded " + kit.id + " (local) discHidden=" + (kit.glbHidden || 0) + "+" + (kit.glbHiddenGroups || 0) + "g"); return true; }
     glbStatus("GLB before loader import " + kit.id);
     const loader = await loadGLTFLoader();
     glbStatus("GLB after loader import " + kit.id);
@@ -423,7 +545,7 @@ async function applyChampionModel(kit) {
         if (kit.modelGen !== gen) return false;
         const ok = attachModel(kit, gltf, "champions");
         try { console.log("ARAMTX GLB loaded", kit.id, url); } catch (_) {}
-        glbStatus("GLB loaded " + kit.id);
+        glbStatus("GLB loaded " + kit.id + " discHidden=" + (kit.glbHidden || 0) + "+" + (kit.glbHiddenGroups || 0) + "g");
         return ok;
       } catch (e) {
         lastErr = e;
@@ -1082,7 +1204,7 @@ export function thinkBot(ai, bot) {
   return false;
 }
 
-export const __txTest = { spellParams, weaponFor, SLOT_DEFAULTS, championSlugVariants, championModelUrls, CHAMPION_SLUG_ALIASES, modelTargetHeight: MODEL_TARGET_HEIGHT, rigSpec: { bodyScale: 0.72, bodyZ: 0, artOpacity: 0, artVisible: false, headRadius: 34, hairCapRadius: 48, hairRenderOrder: 8, luxHair: "#f0a500", staffShaftRadius: 16, staffShaftHeight: 350, staffScale: 1.15, weaponOffsetX: 52, weaponOffsetZ: 34, artRenderOrder: 2, bodyRenderOrder: 6, fxCoreRadius: 22, fxHaloRadius: 36, fxTrailLength: 180, hairFallWidth: 199.8, hairFallHeight: 272, hairFallOffsetZ: -72, hairStrandOffsetX: 76, hairStrandHeight: 220, staffParent: "body", staffVerticalDuringAnim: true, weaponHiddenOnDeath: true, fxBeamLifetime: 0.55, fxBeamMaxLength: 1200, fxBeamOuterMaxRadius: 20, fxBeamCoreMaxRadius: 8, fxBeamWidthDivisor: 6, fxBeamOuterOpacity: 0.38, fxBeamCoreOpacity: 0.75, fxBeamAdditive: true, fxBeamDepthTest: true }, get dataLoaded() { return !!SPELL_DATA; } };
+export const __txTest = { spellParams, weaponFor, SLOT_DEFAULTS, championSlugVariants, championModelUrls, CHAMPION_SLUG_ALIASES, modelTargetHeight: MODEL_TARGET_HEIGHT, hideGroundDisc, normalizeModel, visibleModelBox, isDiscSize, rigSpec: { bodyScale: 0.72, bodyZ: 0, artOpacity: 0, artVisible: false, headRadius: 34, hairCapRadius: 48, hairRenderOrder: 8, luxHair: "#f0a500", staffShaftRadius: 16, staffShaftHeight: 350, staffScale: 1.15, weaponOffsetX: 52, weaponOffsetZ: 34, artRenderOrder: 2, bodyRenderOrder: 6, fxCoreRadius: 22, fxHaloRadius: 36, fxTrailLength: 180, hairFallWidth: 199.8, hairFallHeight: 272, hairFallOffsetZ: -72, hairStrandOffsetX: 76, hairStrandHeight: 220, staffParent: "body", staffVerticalDuringAnim: true, weaponHiddenOnDeath: true, fxBeamLifetime: 0.55, fxBeamMaxLength: 1200, fxBeamOuterMaxRadius: 20, fxBeamCoreMaxRadius: 8, fxBeamWidthDivisor: 6, fxBeamOuterOpacity: 0.38, fxBeamCoreOpacity: 0.75, fxBeamAdditive: true, fxBeamDepthTest: true }, get dataLoaded() { return !!SPELL_DATA; } };
 
 
 // create<Id> for every generic champion (loadChampionKit requires it).
