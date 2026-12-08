@@ -44,7 +44,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // fails), slot-based generic defaults below keep casts working.
 let SPELL_DATA = null;
 try {
-  fetch(new URL("./spell-data.json?v=13", import.meta.url))
+  fetch(new URL("./spell-data.json?v=14", import.meta.url))
     .then(r => (r.ok ? r.json() : null))
     .then(j => { if (j && j.champs) SPELL_DATA = j.champs; })
     .catch(() => {});
@@ -207,7 +207,7 @@ function makeWeapon(kind, pal) {
 // failure keeps the procedural rig/art fallback. No GLB is fetched by the
 // build/push tooling; this runs only in the player's browser.
 const TX_KITS = new Set();
-const MODEL_TARGET_HEIGHT = 115;
+const MODEL_TARGET_HEIGHT = 88;
 let gltfLoaderPromise = null;
 function loadGLTFLoader() {
   if (!gltfLoaderPromise) {
@@ -223,8 +223,15 @@ export function championSlugVariants(id) {
   return [...new Set([stripped.toLowerCase(), raw, stripped].filter(Boolean))];
 }
 export function championModelUrls(id) {
+  // Resolve from the PAGE directory, not import.meta.url: the bundle may
+  // load kit.js via a blob/VFS URL, and ../ from the Pages root would
+  // escape the repo. Page /<repo>/ or /<repo>/index.html -> /<repo>/champions/...
+  const pageDir = (typeof location !== "undefined" && location.pathname)
+    ? location.pathname.replace(/[^/]*$/, "") : "/";
+  const base = (typeof location !== "undefined" && location.origin)
+    ? location.origin + pageDir : pageDir;
   return championSlugVariants(id).map(slug =>
-    new URL(`../champions/${encodeURIComponent(slug)}/export.glb`, import.meta.url).href);
+    new URL(`champions/${encodeURIComponent(slug)}/export.glb`, base).href);
 }
 // Hide a very flat, wide mesh sitting at the model bottom (the stretched
 // portrait/ground disc seen in some exports), provided other meshes remain.
@@ -280,6 +287,8 @@ function attachModel(kit, gltf, source) {
   kit.body.visible = false; kit.mesh.visible = false;
   if (kit.back) kit.back.visible = false;
   if (kit.glow) kit.glow.visible = false;
+  if (kit.shadow) kit.shadow.visible = false;
+  if (kit.ring) kit.ring.visible = false;
   if (gltf.animations?.length) {
     kit.mixer = new THREE.AnimationMixer(model);
     kit.clips = {};
@@ -319,8 +328,13 @@ async function applyChampionModel(kit) {
       try {
         const gltf = await loader.loadAsync(url);
         if (kit.modelGen !== gen) return false;
-        return attachModel(kit, gltf, "champions");
-      } catch (e) { /* try next slug variant, then procedural fallback */ }
+        const ok = attachModel(kit, gltf, "champions");
+        try { console.log("ARAMTX GLB loaded", kit.id, url); } catch (_) {}
+        return ok;
+      } catch (e) {
+        try { console.warn("ARAMTX GLB failed", kit.id, url, e?.message || e); } catch (_) {}
+        /* try next slug variant, then procedural fallback */
+      }
     }
   } catch (e) {
     try { console.warn("ARAM TX champion GLB fallback:", e?.message || e); } catch (_) {}
@@ -337,6 +351,8 @@ function removeLocalModel(kit) {
   kit.body.visible = true; kit.mesh.visible = false;
   if (kit.back) kit.back.visible = false;
   if (kit.glow) kit.glow.visible = false;
+  if (kit.shadow) kit.shadow.visible = true;
+  if (kit.ring) kit.ring.visible = true;
 }
 try {
   window.addEventListener("aram-tx-glb", (e) => {
@@ -505,12 +521,12 @@ function makeKit(id, world, actor) {
     `https://ddragon.leagueoflegends.com/cdn/img/champion/loading/${champId}_0.jpg`,
     `https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/${champId}.png`);
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(52, 24),
+    new THREE.CircleGeometry(30, 24),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 })
   );
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = 4; group.add(shadow);
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(46, 56, 32),
+    new THREE.RingGeometry(26, 32, 32),
     new THREE.MeshBasicMaterial({ color: actor.team === "chaos" ? 0xff5a4a : 0x4ab8ff, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
   );
   ring.rotation.x = -Math.PI / 2; ring.position.y = 6; group.add(ring);
@@ -621,7 +637,7 @@ function makeKit(id, world, actor) {
   };
 
   const kit = {
-    id: champId, a: actor, group, mesh, rig, body, weapon, weaponKind, pal, back, glow, fxBeams, localModel: null, mixer: null, clips: null, curName: "Idle",
+    id: champId, a: actor, group, mesh, rig, body, weapon, weaponKind, pal, back, glow, shadow, ring, fxBeams, localModel: null, mixer: null, clips: null, curName: "Idle",
     lastPos: { ...st.pos }, attackT: -9, castT: -9, ultT: -9, deathT: -9,
     walkPhase: 0, flip: 1, flipTarget: 1,
     busy: () => false,
