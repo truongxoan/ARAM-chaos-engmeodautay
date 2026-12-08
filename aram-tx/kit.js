@@ -1,4 +1,4 @@
-// ARAM TX generic champion kit v16.
+// ARAM TX generic champion kit v17.
 // The original bundle only ships 3D kits for Yasuo/Yone/Zed. The other 169
 // champions use: real Data Dragon stats/spells/icons/art, factual spell
 // parameters precomputed in spell-data.json (CommunityDragon bin data +
@@ -44,7 +44,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // fails), slot-based generic defaults below keep casts working.
 let SPELL_DATA = null;
 try {
-  fetch(new URL("./spell-data.json?v=16", import.meta.url))
+  fetch(new URL("./spell-data.json?v=17", import.meta.url))
     .then(r => (r.ok ? r.json() : null))
     .then(j => { if (j && j.champs) SPELL_DATA = j.champs; })
     .catch(() => {});
@@ -201,20 +201,20 @@ function makeWeapon(kind, pal) {
 }
 
 
-// ---- Champion / local user-supplied .glb models (v16) ----
+// ---- Champion / local user-supplied .glb models (v17) ----
 // Generic champions first honour a browser-local IndexedDB override, then
 // try the user-uploaded champions/<slug>/export.glb in this repo. Any load
 // failure keeps the procedural rig/art fallback. No GLB is fetched by the
 // build/push tooling; this runs only in the player's browser.
 const TX_KITS = new Set();
-const MODEL_TARGET_HEIGHT = 88;
+const MODEL_TARGET_HEIGHT = 135;
 let gltfLoaderPromise = null;
 const GLTF_LOADER_CDNS = [
   "https://esm.sh/three@0.160.0/examples/jsm/loaders/GLTFLoader.js",
   "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js/+esm",
   "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js?module",
 ];
-let glbStatusText = "GLB kit v16 ready";
+let glbStatusText = "GLB kit v17 ready";
 function ensureGlbStatus() {
   try {
     if (typeof document === "undefined") return null;
@@ -474,7 +474,7 @@ function makeKit(id, world, actor) {
   const body = new THREE.Group();
   // v9: drastic shrink 0.95 -> 0.55 — live v8 Lux still read 110-130px,
   // 3-4x a minion. Art backdrop removed, so body sits centered on ring.
-  body.scale.setScalar(0.55);
+  body.scale.setScalar(0.72);
   body.position.set(0, 2, 0);
   rig.add(body);
   const bodyMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(pal.main) });
@@ -572,14 +572,14 @@ function makeKit(id, world, actor) {
   const artMat = () => new THREE.MeshBasicMaterial({
     transparent: true, alphaTest: 0.03, depthWrite: false, side: THREE.DoubleSide
   });
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(164, 292), artMat());
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(98, 175), artMat());
   mesh.material.opacity = 0; mesh.visible = false;
   mesh.position.set(0, 190, 6); mesh.renderOrder = 2;
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(174, 310), artMat());
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(104, 186), artMat());
   back.material.opacity = 0; back.visible = false;
   back.position.set(0, 190, -14); back.renderOrder = 1;
   const glow = new THREE.Mesh(
-    new THREE.PlaneGeometry(180, 320),
+    new THREE.PlaneGeometry(108, 192),
     new THREE.MeshBasicMaterial({
       transparent: true, opacity: 0, alphaTest: 0.01, depthWrite: false,
       side: THREE.DoubleSide, color: actor.team === "chaos" ? 0xff5a4a : 0x4ab8ff
@@ -618,12 +618,12 @@ function makeKit(id, world, actor) {
     `https://ddragon.leagueoflegends.com/cdn/img/champion/loading/${champId}_0.jpg`,
     `https://ddragon.leagueoflegends.com/cdn/15.24.1/img/champion/${champId}.png`);
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(30, 24),
+    new THREE.CircleGeometry(18, 24),
     new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.35 })
   );
   shadow.rotation.x = -Math.PI / 2; shadow.position.y = 4; group.add(shadow);
   const ring = new THREE.Mesh(
-    new THREE.RingGeometry(26, 32, 32),
+    new THREE.RingGeometry(16, 20, 32),
     new THREE.MeshBasicMaterial({ color: actor.team === "chaos" ? 0xff5a4a : 0x4ab8ff, transparent: true, opacity: 0.9, side: THREE.DoubleSide })
   );
   ring.rotation.x = -Math.PI / 2; ring.position.y = 6; group.add(ring);
@@ -759,7 +759,7 @@ function makeKit(id, world, actor) {
     },
     healthBarPosition() {
       try {
-        return world.engine.projectToScreen(group.position.x, group.position.y + 252, group.position.z);
+        return world.engine.projectToScreen(group.position.x, group.position.y + 165, group.position.z);
       } catch (e) { return undefined; }
     },
     update(dt) {
@@ -1082,7 +1082,7 @@ export function thinkBot(ai, bot) {
   return false;
 }
 
-export const __txTest = { spellParams, weaponFor, SLOT_DEFAULTS, championSlugVariants, championModelUrls, CHAMPION_SLUG_ALIASES, modelTargetHeight: MODEL_TARGET_HEIGHT, rigSpec: { bodyScale: 0.55, bodyZ: 0, artOpacity: 0, artVisible: false, headRadius: 34, hairCapRadius: 48, hairRenderOrder: 8, luxHair: "#f0a500", staffShaftRadius: 16, staffShaftHeight: 350, staffScale: 1.15, weaponOffsetX: 52, weaponOffsetZ: 34, artRenderOrder: 2, bodyRenderOrder: 6, fxCoreRadius: 22, fxHaloRadius: 36, fxTrailLength: 180, hairFallWidth: 199.8, hairFallHeight: 272, hairFallOffsetZ: -72, hairStrandOffsetX: 76, hairStrandHeight: 220, staffParent: "body", staffVerticalDuringAnim: true, weaponHiddenOnDeath: true, fxBeamLifetime: 0.55, fxBeamMaxLength: 1200, fxBeamOuterMaxRadius: 20, fxBeamCoreMaxRadius: 8, fxBeamWidthDivisor: 6, fxBeamOuterOpacity: 0.38, fxBeamCoreOpacity: 0.75, fxBeamAdditive: true, fxBeamDepthTest: true }, get dataLoaded() { return !!SPELL_DATA; } };
+export const __txTest = { spellParams, weaponFor, SLOT_DEFAULTS, championSlugVariants, championModelUrls, CHAMPION_SLUG_ALIASES, modelTargetHeight: MODEL_TARGET_HEIGHT, rigSpec: { bodyScale: 0.72, bodyZ: 0, artOpacity: 0, artVisible: false, headRadius: 34, hairCapRadius: 48, hairRenderOrder: 8, luxHair: "#f0a500", staffShaftRadius: 16, staffShaftHeight: 350, staffScale: 1.15, weaponOffsetX: 52, weaponOffsetZ: 34, artRenderOrder: 2, bodyRenderOrder: 6, fxCoreRadius: 22, fxHaloRadius: 36, fxTrailLength: 180, hairFallWidth: 199.8, hairFallHeight: 272, hairFallOffsetZ: -72, hairStrandOffsetX: 76, hairStrandHeight: 220, staffParent: "body", staffVerticalDuringAnim: true, weaponHiddenOnDeath: true, fxBeamLifetime: 0.55, fxBeamMaxLength: 1200, fxBeamOuterMaxRadius: 20, fxBeamCoreMaxRadius: 8, fxBeamWidthDivisor: 6, fxBeamOuterOpacity: 0.38, fxBeamCoreOpacity: 0.75, fxBeamAdditive: true, fxBeamDepthTest: true }, get dataLoaded() { return !!SPELL_DATA; } };
 
 
 // create<Id> for every generic champion (loadChampionKit requires it).

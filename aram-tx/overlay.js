@@ -49,7 +49,7 @@
     var APP = window.APP;
     if (APP && APP.championModules && typeof APP.championModules === "object") {
       TX_CHAMPS.forEach(function (id) {
-        if (!APP.championModules[id]) APP.championModules[id] = "aram-tx/kit.js?v=16";
+        if (!APP.championModules[id]) APP.championModules[id] = "aram-tx/kit.js?v=17";
       });
     }
     var Data = G("Data");
@@ -432,7 +432,7 @@
   /* Spell ranges for combo gating (factual parameters, same file kit uses). */
   var SPELL_RANGES = null;
   try {
-    fetch("aram-tx/spell-data.json?v=16").then(function (r) { return r.ok ? r.json() : null; })
+    fetch("aram-tx/spell-data.json?v=17").then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) { if (j && j.champs) SPELL_RANGES = j.champs; }).catch(function () {});
   } catch (e) {}
   function spellRangeFor(champId, idx) {
