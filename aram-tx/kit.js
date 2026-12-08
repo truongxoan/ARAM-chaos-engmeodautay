@@ -1,4 +1,4 @@
-// ARAM TX generic champion kit v10.
+// ARAM TX generic champion kit v13.
 // The original bundle only ships 3D kits for Yasuo/Yone/Zed. The other 169
 // champions use: real Data Dragon stats/spells/icons/art, factual spell
 // parameters precomputed in spell-data.json (CommunityDragon bin data +
@@ -44,7 +44,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // fails), slot-based generic defaults below keep casts working.
 let SPELL_DATA = null;
 try {
-  fetch(new URL("./spell-data.json?v=12", import.meta.url))
+  fetch(new URL("./spell-data.json?v=13", import.meta.url))
     .then(r => (r.ok ? r.json() : null))
     .then(j => { if (j && j.champs) SPELL_DATA = j.champs; })
     .catch(() => {});
@@ -201,11 +201,13 @@ function makeWeapon(kind, pal) {
 }
 
 
-// ---- Local user-supplied .glb model (optional, browser IndexedDB only) ----
-// No model assets are fetched/committed by ARAM TX. If the user picked a
-// .glb in the Insert menu it is stored locally (overlay.js IndexedDB) and
-// applied here; any failure falls back to the procedural rig/art.
+// ---- Champion / local user-supplied .glb models (v13) ----
+// Generic champions first honour a browser-local IndexedDB override, then
+// try the user-uploaded champions/<slug>/export.glb in this repo. Any load
+// failure keeps the procedural rig/art fallback. No GLB is fetched by the
+// build/push tooling; this runs only in the player's browser.
 const TX_KITS = new Set();
+const MODEL_TARGET_HEIGHT = 115;
 let gltfLoaderPromise = null;
 function loadGLTFLoader() {
   if (!gltfLoaderPromise) {
@@ -215,6 +217,84 @@ function loadGLTFLoader() {
   }
   return gltfLoaderPromise;
 }
+export function championSlugVariants(id) {
+  const raw = String(id || "");
+  const stripped = raw.replace(/[\s'’]+/g, "");
+  return [...new Set([stripped.toLowerCase(), raw, stripped].filter(Boolean))];
+}
+export function championModelUrls(id) {
+  return championSlugVariants(id).map(slug =>
+    new URL(`../champions/${encodeURIComponent(slug)}/export.glb`, import.meta.url).href);
+}
+// Hide a very flat, wide mesh sitting at the model bottom (the stretched
+// portrait/ground disc seen in some exports), provided other meshes remain.
+function hideGroundDisc(model) {
+  try {
+    model.updateMatrixWorld(true);
+    const whole = new THREE.Box3().setFromObject(model);
+    const wholeSize = new THREE.Vector3(); whole.getSize(wholeSize);
+    if (!(wholeSize.y > 0)) return 0;
+    const meshes = [];
+    model.traverse(o => { if (o.isMesh) meshes.push(o); });
+    let hidden = 0;
+    for (const mesh of meshes) {
+      if (meshes.length - hidden <= 1) break;
+      const box = new THREE.Box3().setFromObject(mesh);
+      const size = new THREE.Vector3(); box.getSize(size);
+      const flat = size.y <= Math.max(wholeSize.y * 0.025, 0.001);
+      const wide = Math.max(size.x, size.z) >= Math.max(wholeSize.x, wholeSize.z) * 0.55;
+      const atBottom = box.min.y <= whole.min.y + wholeSize.y * 0.08;
+      const discName = /(ground|disc|disk|portrait|base[_ -]?plate|shadow[_ -]?plane)/i.test(mesh.name || "");
+      if (atBottom && wide && (flat || discName)) { mesh.visible = false; hidden++; }
+    }
+    return hidden;
+  } catch (e) { return 0; }
+}
+function normalizeModel(model) {
+  hideGroundDisc(model);
+  model.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(model);
+  const size = new THREE.Vector3(); box.getSize(size);
+  const center = new THREE.Vector3(); box.getCenter(center);
+  const scale = size.y > 0 ? MODEL_TARGET_HEIGHT / size.y : 1;
+  model.scale.setScalar(scale);
+  // Center XZ on the actor origin and put feet exactly at y=0.
+  model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
+  return { scale, height: size.y * scale };
+}
+function attachModel(kit, gltf, source) {
+  if (kit.localModel) {
+    kit.rig.remove(kit.localModel);
+    kit.localModel.traverse(o => { o.geometry?.dispose?.(); if (o.material) { o.material.map?.dispose?.(); o.material.dispose?.(); } });
+    kit.localModel = null; kit.mixer = null; kit.clips = null; kit.curClip = null;
+  }
+  const model = gltf.scene;
+  normalizeModel(model);
+  const holder = new THREE.Group();
+  holder.name = "tx-model-" + source;
+  holder.add(model);
+  kit.rig.add(holder);
+  kit.localModel = holder;
+  kit.modelSource = source;
+  // Hide procedural rig body/weapon (weapon is under body/arm) and art.
+  kit.body.visible = false; kit.mesh.visible = false;
+  if (kit.back) kit.back.visible = false;
+  if (kit.glow) kit.glow.visible = false;
+  if (gltf.animations?.length) {
+    kit.mixer = new THREE.AnimationMixer(model);
+    kit.clips = {};
+    for (const clip of gltf.animations) {
+      const n = clip.name.toLowerCase();
+      if (!kit.clips.idle && /idle|stand|breath/.test(n)) kit.clips.idle = clip;
+      else if (!kit.clips.run && /run|walk|move/.test(n)) kit.clips.run = clip;
+      else if (!kit.clips.attack && /attack|cast|spell/.test(n)) kit.clips.attack = clip;
+    }
+    const first = kit.clips.idle || kit.clips.run || gltf.animations[0];
+    kit.mixer.clipAction(first).play();
+    kit.curClip = first;
+  }
+  return true;
+}
 async function applyLocalModel(kit) {
   try {
     const tx = typeof window !== "undefined" ? window.__ARAM_TX__ : null;
@@ -223,45 +303,36 @@ async function applyLocalModel(kit) {
     if (!rec?.buf) return false;
     const loader = await loadGLTFLoader();
     const gltf = await loader.parseAsync(rec.buf, "");
-    const model = gltf.scene;
-    const box = new THREE.Box3().setFromObject(model);
-    const size = new THREE.Vector3(); box.getSize(size);
-    const center = new THREE.Vector3(); box.getCenter(center);
-    const scale = size.y > 0 ? 340 / size.y : 1;
-    model.scale.setScalar(scale);
-    model.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
-    const holder = new THREE.Group();
-    holder.add(model);
-    kit.rig.add(holder);
-    kit.localModel = holder;
-    kit.body.visible = false; kit.mesh.visible = false;
-    if (kit.back) kit.back.visible = false;
-    if (kit.glow) kit.glow.visible = false;
-    if (gltf.animations?.length) {
-      kit.mixer = new THREE.AnimationMixer(model);
-      kit.clips = {};
-      for (const clip of gltf.animations) {
-        const n = clip.name.toLowerCase();
-        if (/idle|stand/.test(n)) kit.clips.idle = clip;
-        else if (/run|walk|move/.test(n)) kit.clips.run = clip;
-        else if (/attack|cast|spell/.test(n)) kit.clips.attack = clip;
-      }
-      const first = kit.clips.idle || gltf.animations[0];
-      kit.mixer.clipAction(first).play();
-      kit.curClip = first;
-    }
-    return true;
+    return attachModel(kit, gltf, "local");
   } catch (e) {
-    // Offline loader / bad file: keep procedural rig/art.
     try { console.warn("ARAM TX local GLB fallback:", e?.message || e); } catch (_) {}
     return false;
   }
 }
+async function applyChampionModel(kit) {
+  const gen = (kit.modelGen = (kit.modelGen || 0) + 1);
+  try {
+    if (await applyLocalModel(kit)) return true;
+    const loader = await loadGLTFLoader();
+    for (const url of championModelUrls(kit.id)) {
+      if (kit.modelGen !== gen) return false;
+      try {
+        const gltf = await loader.loadAsync(url);
+        if (kit.modelGen !== gen) return false;
+        return attachModel(kit, gltf, "champions");
+      } catch (e) { /* try next slug variant, then procedural fallback */ }
+    }
+  } catch (e) {
+    try { console.warn("ARAM TX champion GLB fallback:", e?.message || e); } catch (_) {}
+  }
+  return false;
+}
 function removeLocalModel(kit) {
+  kit.modelGen = (kit.modelGen || 0) + 1;
   if (kit.localModel) {
     kit.rig.remove(kit.localModel);
     kit.localModel.traverse(o => { o.geometry?.dispose?.(); if (o.material) { o.material.map?.dispose?.(); o.material.dispose?.(); } });
-    kit.localModel = null; kit.mixer = null; kit.clips = null;
+    kit.localModel = null; kit.mixer = null; kit.clips = null; kit.curClip = null; kit.modelSource = null;
   }
   kit.body.visible = true; kit.mesh.visible = false;
   if (kit.back) kit.back.visible = false;
@@ -269,9 +340,11 @@ function removeLocalModel(kit) {
 }
 try {
   window.addEventListener("aram-tx-glb", (e) => {
-    for (const kit of TX_KITS) if (kit.id === e.detail?.champId || e.detail?.champId === "generic") applyLocalModel(kit);
+    for (const kit of TX_KITS) if (kit.id === e.detail?.champId || e.detail?.champId === "generic") applyChampionModel(kit);
   });
-  window.addEventListener("aram-tx-glb-remove", () => { for (const kit of TX_KITS) removeLocalModel(kit); });
+  window.addEventListener("aram-tx-glb-remove", () => {
+    for (const kit of TX_KITS) { removeLocalModel(kit); applyChampionModel(kit); }
+  });
 } catch (e) {}
 
 function makeKit(id, world, actor) {
@@ -867,7 +940,7 @@ function makeKit(id, world, actor) {
   };
   kit.syncPosition();
   TX_KITS.add(kit);
-  applyLocalModel(kit);
+  applyChampionModel(kit);
   return kit;
 }
 
@@ -896,7 +969,7 @@ export function thinkBot(ai, bot) {
   return false;
 }
 
-export const __txTest = { spellParams, weaponFor, SLOT_DEFAULTS, rigSpec: { bodyScale: 0.55, bodyZ: 0, artOpacity: 0, artVisible: false, headRadius: 34, hairCapRadius: 48, hairRenderOrder: 8, luxHair: "#f0a500", staffShaftRadius: 16, staffShaftHeight: 350, staffScale: 1.15, weaponOffsetX: 52, weaponOffsetZ: 34, artRenderOrder: 2, bodyRenderOrder: 6, fxCoreRadius: 22, fxHaloRadius: 36, fxTrailLength: 180, hairFallWidth: 199.8, hairFallHeight: 272, hairFallOffsetZ: -72, hairStrandOffsetX: 76, hairStrandHeight: 220, staffParent: "body", staffVerticalDuringAnim: true, weaponHiddenOnDeath: true, fxBeamLifetime: 0.55, fxBeamMaxLength: 1200, fxBeamOuterMaxRadius: 20, fxBeamCoreMaxRadius: 8, fxBeamWidthDivisor: 6, fxBeamOuterOpacity: 0.38, fxBeamCoreOpacity: 0.75, fxBeamAdditive: true, fxBeamDepthTest: true }, get dataLoaded() { return !!SPELL_DATA; } };
+export const __txTest = { spellParams, weaponFor, SLOT_DEFAULTS, championSlugVariants, championModelUrls, modelTargetHeight: MODEL_TARGET_HEIGHT, rigSpec: { bodyScale: 0.55, bodyZ: 0, artOpacity: 0, artVisible: false, headRadius: 34, hairCapRadius: 48, hairRenderOrder: 8, luxHair: "#f0a500", staffShaftRadius: 16, staffShaftHeight: 350, staffScale: 1.15, weaponOffsetX: 52, weaponOffsetZ: 34, artRenderOrder: 2, bodyRenderOrder: 6, fxCoreRadius: 22, fxHaloRadius: 36, fxTrailLength: 180, hairFallWidth: 199.8, hairFallHeight: 272, hairFallOffsetZ: -72, hairStrandOffsetX: 76, hairStrandHeight: 220, staffParent: "body", staffVerticalDuringAnim: true, weaponHiddenOnDeath: true, fxBeamLifetime: 0.55, fxBeamMaxLength: 1200, fxBeamOuterMaxRadius: 20, fxBeamCoreMaxRadius: 8, fxBeamWidthDivisor: 6, fxBeamOuterOpacity: 0.38, fxBeamCoreOpacity: 0.75, fxBeamAdditive: true, fxBeamDepthTest: true }, get dataLoaded() { return !!SPELL_DATA; } };
 
 
 // create<Id> for every generic champion (loadChampionKit requires it).
