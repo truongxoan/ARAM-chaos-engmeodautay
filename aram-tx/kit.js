@@ -1,4 +1,4 @@
-// ARAM TX generic champion kit v13.
+// ARAM TX generic champion kit v16.
 // The original bundle only ships 3D kits for Yasuo/Yone/Zed. The other 169
 // champions use: real Data Dragon stats/spells/icons/art, factual spell
 // parameters precomputed in spell-data.json (CommunityDragon bin data +
@@ -18,7 +18,7 @@ export const TX_CHAMPIONS = [
   "Graves", "Gwen", "Hecarim", "Heimerdinger", "Hwei", "Illaoi", "Irelia", "Ivern", "Janna", "JarvanIV",
   "Jax", "Jayce", "Jhin", "Jinx", "Kaisa", "Kalista", "Karma", "Karthus", "Kassadin", "Katarina", "Kayle",
   "Kayn", "Kennen", "Khazix", "Kindred", "Kled", "KogMaw", "KSante", "Leblanc", "LeeSin", "Leona", "Lillia",
-  "Lissandra", "Lucian", "Lulu", "Lux", "Malphite", "Malzahar", "Maokai", "MasterYi", "Mel", "Milio",
+  "Lissandra", "Locke", "Lucian", "Lulu", "Lux", "Malphite", "Malzahar", "Maokai", "MasterYi", "Mel", "Milio",
   "MissFortune", "MonkeyKing", "Mordekaiser", "Morgana", "Naafiri", "Nami", "Nasus", "Nautilus", "Neeko",
   "Nidalee", "Nilah", "Nocturne", "Nunu", "Olaf", "Orianna", "Ornn", "Pantheon", "Poppy", "Pyke", "Qiyana",
   "Quinn", "Rakan", "Rammus", "RekSai", "Rell", "Renata", "Renekton", "Rengar", "Riven", "Rumble", "Ryze",
@@ -44,7 +44,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // fails), slot-based generic defaults below keep casts working.
 let SPELL_DATA = null;
 try {
-  fetch(new URL("./spell-data.json?v=15", import.meta.url))
+  fetch(new URL("./spell-data.json?v=16", import.meta.url))
     .then(r => (r.ok ? r.json() : null))
     .then(j => { if (j && j.champs) SPELL_DATA = j.champs; })
     .catch(() => {});
@@ -201,7 +201,7 @@ function makeWeapon(kind, pal) {
 }
 
 
-// ---- Champion / local user-supplied .glb models (v15) ----
+// ---- Champion / local user-supplied .glb models (v16) ----
 // Generic champions first honour a browser-local IndexedDB override, then
 // try the user-uploaded champions/<slug>/export.glb in this repo. Any load
 // failure keeps the procedural rig/art fallback. No GLB is fetched by the
@@ -214,19 +214,32 @@ const GLTF_LOADER_CDNS = [
   "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/loaders/GLTFLoader.js/+esm",
   "https://unpkg.com/three@0.160.0/examples/jsm/loaders/GLTFLoader.js?module",
 ];
-function glbStatus(text) {
+let glbStatusText = "GLB kit v16 ready";
+function ensureGlbStatus() {
   try {
-    if (typeof document === "undefined") return;
+    if (typeof document === "undefined") return null;
     let el = document.getElementById("tx-glb-status");
     if (!el) {
       el = document.createElement("div");
       el.id = "tx-glb-status";
-      el.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99999;max-width:70vw;padding:4px 8px;background:rgba(0,0,0,.55);color:#ffe9a8;font:11px/1.4 monospace;border-radius:4px;pointer-events:none;white-space:pre-wrap;word-break:break-all";
+      (document.body || document.documentElement).appendChild(el);
+    } else if (!el.isConnected) {
       (document.body || document.documentElement).appendChild(el);
     }
-    el.textContent = text;
-  } catch (_) {}
+    el.style.cssText = "position:fixed;left:8px;top:64px;z-index:2147483647;max-width:80vw;padding:4px 8px;background:rgba(0,0,0,.65);color:#ffe9a8;font:11px/1.4 monospace;border-radius:4px;pointer-events:none;white-space:pre-wrap;word-break:break-all";
+    el.textContent = glbStatusText;
+    return el;
+  } catch (_) { return null; }
 }
+function glbStatus(text) {
+  glbStatusText = text;
+  ensureGlbStatus();
+  try { console.log("ARAMTX", text); } catch (_) {}
+}
+// Create immediately at kit module load; game DOM replacement may remove
+// it, so re-append once a second if missing.
+ensureGlbStatus();
+try { setInterval(ensureGlbStatus, 1000); } catch (_) {}
 function shortErr(e) {
   return String(e?.message || e || "unknown").replace(/\s+/g, " ").slice(0, 120);
 }
@@ -236,9 +249,11 @@ function loadGLTFLoader() {
       let lastErr = null;
       for (const url of GLTF_LOADER_CDNS) {
         try {
+          glbStatus("GLB loader import " + url);
           const m = await import(url);
           const Ctor = m.GLTFLoader || m.default?.GLTFLoader || m.default;
           if (typeof Ctor !== "function") throw new Error("GLTFLoader export missing");
+          glbStatus("GLB loader ready");
           return new Ctor();
         } catch (e) {
           lastErr = e;
@@ -254,9 +269,12 @@ async function fetchArrayBufferTimeout(url, ms = 45000) {
   const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
   try {
+    glbStatus("GLB fetch " + url);
     const r = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+    glbStatus("GLB fetch HTTP " + r.status + " " + url);
     if (!r.ok) throw new Error("HTTP " + r.status);
     const buf = await r.arrayBuffer();
+    glbStatus("GLB fetched " + buf.byteLength + " bytes " + url);
     if (!buf || buf.byteLength < 12) throw new Error("empty GLB");
     const magic = new TextDecoder().decode(new Uint8Array(buf, 0, 4));
     if (magic !== "glTF") throw new Error("not GLB (" + magic + ")");
@@ -268,10 +286,22 @@ async function fetchArrayBufferTimeout(url, ms = 45000) {
     if (timer) clearTimeout(timer);
   }
 }
+export const CHAMPION_SLUG_ALIASES = {
+  Wukong: "monkeyking", MonkeyKing: "monkeyking",
+  RenataGlasc: "renata", Renata: "renata",
+  NunuWillump: "nunu", Nunu: "nunu",
+  JarvanIV: "jarvaniv", DrMundo: "drmundo",
+  AurelionSol: "aurelionsol", Belveth: "belveth", Chogath: "chogath",
+  Kaisa: "kaisa", Khazix: "khazix", KogMaw: "kogmaw", Leblanc: "leblanc",
+  LeeSin: "leesin", MasterYi: "masteryi", MissFortune: "missfortune",
+  RekSai: "reksai", TahmKench: "tahmkench", TwistedFate: "twistedfate",
+  Velkoz: "velkoz", XinZhao: "xinzhao", KSante: "ksante",
+};
 export function championSlugVariants(id) {
   const raw = String(id || "");
-  const stripped = raw.replace(/[\s'’]+/g, "");
-  return [...new Set([stripped.toLowerCase(), raw, stripped].filter(Boolean))];
+  const stripped = raw.replace(/[\s'’&\.]+/g, "");
+  const alias = CHAMPION_SLUG_ALIASES[raw] || CHAMPION_SLUG_ALIASES[stripped];
+  return [...new Set([alias, stripped.toLowerCase(), raw, stripped].filter(Boolean))];
 }
 export function championModelUrls(id) {
   // Resolve from the PAGE directory, not import.meta.url: the bundle may
@@ -361,8 +391,11 @@ async function applyLocalModel(kit) {
     if (!tx?.idbGet) return false;
     const rec = (await tx.idbGet("glb:" + kit.id)) || (await tx.idbGet("glb:generic"));
     if (!rec?.buf) return false;
+    glbStatus("GLB before loader import " + kit.id + " (local)");
     const loader = await loadGLTFLoader();
+    glbStatus("GLB parse start " + kit.id + " (local)");
     const gltf = await loader.parseAsync(rec.buf, "");
+    glbStatus("GLB parse done " + kit.id + " (local)");
     return attachModel(kit, gltf, "local");
   } catch (e) {
     try { console.warn("ARAM TX local GLB fallback:", e?.message || e); } catch (_) {}
@@ -371,22 +404,26 @@ async function applyLocalModel(kit) {
 }
 async function applyChampionModel(kit) {
   const gen = (kit.modelGen = (kit.modelGen || 0) + 1);
-  glbStatus("loading " + kit.id);
+  glbStatus("GLB loading " + kit.id + " slugs=" + championSlugVariants(kit.id).join(","));
   let lastErr = null;
   try {
-    if (await applyLocalModel(kit)) { glbStatus("loaded " + kit.id); return true; }
+    if (await applyLocalModel(kit)) { glbStatus("GLB loaded " + kit.id + " (local)"); return true; }
+    glbStatus("GLB before loader import " + kit.id);
     const loader = await loadGLTFLoader();
+    glbStatus("GLB after loader import " + kit.id);
     for (const url of championModelUrls(kit.id)) {
       if (kit.modelGen !== gen) return false;
       try {
         const buf = await fetchArrayBufferTimeout(url, 45000);
         if (kit.modelGen !== gen) return false;
         const baseUrl = url.slice(0, url.lastIndexOf("/") + 1);
+        glbStatus("GLB parse start " + kit.id + " " + buf.byteLength + " bytes");
         const gltf = await loader.parseAsync(buf, baseUrl);
+        glbStatus("GLB parse done " + kit.id);
         if (kit.modelGen !== gen) return false;
         const ok = attachModel(kit, gltf, "champions");
         try { console.log("ARAMTX GLB loaded", kit.id, url); } catch (_) {}
-        glbStatus("loaded " + kit.id);
+        glbStatus("GLB loaded " + kit.id);
         return ok;
       } catch (e) {
         lastErr = e;
@@ -398,7 +435,7 @@ async function applyChampionModel(kit) {
     lastErr = e;
     try { console.warn("ARAM TX champion GLB fallback:", shortErr(e)); } catch (_) {}
   }
-  glbStatus("failed " + kit.id + " " + shortErr(lastErr));
+  glbStatus("GLB failed " + kit.id + " " + shortErr(lastErr));
   return false;
 }
 function removeLocalModel(kit) {
@@ -1045,7 +1082,7 @@ export function thinkBot(ai, bot) {
   return false;
 }
 
-export const __txTest = { spellParams, weaponFor, SLOT_DEFAULTS, championSlugVariants, championModelUrls, modelTargetHeight: MODEL_TARGET_HEIGHT, rigSpec: { bodyScale: 0.55, bodyZ: 0, artOpacity: 0, artVisible: false, headRadius: 34, hairCapRadius: 48, hairRenderOrder: 8, luxHair: "#f0a500", staffShaftRadius: 16, staffShaftHeight: 350, staffScale: 1.15, weaponOffsetX: 52, weaponOffsetZ: 34, artRenderOrder: 2, bodyRenderOrder: 6, fxCoreRadius: 22, fxHaloRadius: 36, fxTrailLength: 180, hairFallWidth: 199.8, hairFallHeight: 272, hairFallOffsetZ: -72, hairStrandOffsetX: 76, hairStrandHeight: 220, staffParent: "body", staffVerticalDuringAnim: true, weaponHiddenOnDeath: true, fxBeamLifetime: 0.55, fxBeamMaxLength: 1200, fxBeamOuterMaxRadius: 20, fxBeamCoreMaxRadius: 8, fxBeamWidthDivisor: 6, fxBeamOuterOpacity: 0.38, fxBeamCoreOpacity: 0.75, fxBeamAdditive: true, fxBeamDepthTest: true }, get dataLoaded() { return !!SPELL_DATA; } };
+export const __txTest = { spellParams, weaponFor, SLOT_DEFAULTS, championSlugVariants, championModelUrls, CHAMPION_SLUG_ALIASES, modelTargetHeight: MODEL_TARGET_HEIGHT, rigSpec: { bodyScale: 0.55, bodyZ: 0, artOpacity: 0, artVisible: false, headRadius: 34, hairCapRadius: 48, hairRenderOrder: 8, luxHair: "#f0a500", staffShaftRadius: 16, staffShaftHeight: 350, staffScale: 1.15, weaponOffsetX: 52, weaponOffsetZ: 34, artRenderOrder: 2, bodyRenderOrder: 6, fxCoreRadius: 22, fxHaloRadius: 36, fxTrailLength: 180, hairFallWidth: 199.8, hairFallHeight: 272, hairFallOffsetZ: -72, hairStrandOffsetX: 76, hairStrandHeight: 220, staffParent: "body", staffVerticalDuringAnim: true, weaponHiddenOnDeath: true, fxBeamLifetime: 0.55, fxBeamMaxLength: 1200, fxBeamOuterMaxRadius: 20, fxBeamCoreMaxRadius: 8, fxBeamWidthDivisor: 6, fxBeamOuterOpacity: 0.38, fxBeamCoreOpacity: 0.75, fxBeamAdditive: true, fxBeamDepthTest: true }, get dataLoaded() { return !!SPELL_DATA; } };
 
 
 // create<Id> for every generic champion (loadChampionKit requires it).
@@ -1123,6 +1160,7 @@ export const createLeeSin = creator("LeeSin");
 export const createLeona = creator("Leona");
 export const createLillia = creator("Lillia");
 export const createLissandra = creator("Lissandra");
+export const createLocke = creator("Locke");
 export const createLucian = creator("Lucian");
 export const createLulu = creator("Lulu");
 export const createLux = creator("Lux");

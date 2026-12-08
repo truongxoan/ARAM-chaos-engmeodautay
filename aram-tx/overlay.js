@@ -14,7 +14,7 @@
   "Graves", "Gwen", "Hecarim", "Heimerdinger", "Hwei", "Illaoi", "Irelia", "Ivern", "Janna", "JarvanIV",
   "Jax", "Jayce", "Jhin", "Jinx", "Kaisa", "Kalista", "Karma", "Karthus", "Kassadin", "Katarina", "Kayle",
   "Kayn", "Kennen", "Khazix", "Kindred", "Kled", "KogMaw", "KSante", "Leblanc", "LeeSin", "Leona", "Lillia",
-  "Lissandra", "Lucian", "Lulu", "Lux", "Malphite", "Malzahar", "Maokai", "MasterYi", "Mel", "Milio",
+  "Lissandra", "Locke", "Lucian", "Lulu", "Lux", "Malphite", "Malzahar", "Maokai", "MasterYi", "Mel", "Milio",
   "MissFortune", "MonkeyKing", "Mordekaiser", "Morgana", "Naafiri", "Nami", "Nasus", "Nautilus", "Neeko",
   "Nidalee", "Nilah", "Nocturne", "Nunu", "Olaf", "Orianna", "Ornn", "Pantheon", "Poppy", "Pyke", "Qiyana",
   "Quinn", "Rakan", "Rammus", "RekSai", "Rell", "Renata", "Renekton", "Rengar", "Riven", "Rumble", "Ryze",
@@ -49,7 +49,7 @@
     var APP = window.APP;
     if (APP && APP.championModules && typeof APP.championModules === "object") {
       TX_CHAMPS.forEach(function (id) {
-        if (!APP.championModules[id]) APP.championModules[id] = "aram-tx/kit.js?v=15";
+        if (!APP.championModules[id]) APP.championModules[id] = "aram-tx/kit.js?v=16";
       });
     }
     var Data = G("Data");
@@ -432,7 +432,7 @@
   /* Spell ranges for combo gating (factual parameters, same file kit uses). */
   var SPELL_RANGES = null;
   try {
-    fetch("aram-tx/spell-data.json?v=15").then(function (r) { return r.ok ? r.json() : null; })
+    fetch("aram-tx/spell-data.json?v=16").then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) { if (j && j.champs) SPELL_RANGES = j.champs; }).catch(function () {});
   } catch (e) {}
   function spellRangeFor(champId, idx) {
@@ -753,8 +753,8 @@
       if (root && root.contains(node)) continue;
       var t = node.nodeValue;
       if (!t) continue;
-      // Lobby pill hard-coded "3 tướng" in bundle HTML; select has 172.
-      if (/^\s*3 tướng\s*$/.test(t)) { node.nodeValue = t.replace("3 tướng", "172 tướng"); continue; }
+      // Lobby pill hard-coded "3 tướng" in bundle HTML; select has 173.
+      if (/^\s*3 tướng\s*$/.test(t)) { node.nodeValue = t.replace("3 tướng", "173 tướng"); continue; }
       if (!/tenka|aram solo/i.test(t)) continue;
       node.nodeValue = t
         .replace(/TENKA\s*\/\s*ARAM SOLO/gi, "ARAM TX")
